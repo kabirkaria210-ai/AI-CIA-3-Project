@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SignBridge – ASL to Text & Voice</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0a0f;
+    --surface: #13131a;
+    --surface2: #1c1c26;
+    --border: rgba(255,255,255,0.08);
+    --accent: #00e5b0;
+    --accent2: #7c5cfc;
+    --text: #f0f0f5;
+    --muted: #6b6b80;
+    --danger: #ff4f6a;
+  }
+
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .grid-bg {
+    position: fixed;
+    inset: 0;
+    background-image: linear-gradient(rgba(0,229,176,0.03) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(0,229,176,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 2.5rem;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-icon {
+    width: 40px;
+    height: 40px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+  }
+
+  .logo-text {
+    font-family: 'Space Mono', monospace;
+    font-size: 1.4rem;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+
+  .logo-text span { color: var(--accent); }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+
+  .dot.active { background: var(--accent); animation: pulse 1.5s infinite; }
+  .dot.error { background: var(--danger); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 1.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .cam-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    overflow: hidden;
+    position: relative;
+    aspect-ratio: 4/3;
+  }
+
+  #webcam-container {
+    width: 100%;
+    height: 100%;
+    position: relative;
+  }
+
+  #webcam-container canvas,
+  #webcam-container video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  .cam-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: var(--surface);
+    z-index: 2;
+  }
+
+  .cam-overlay.hidden { display: none; }
+
+  .cam-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+  }
+
+  .cam-overlay p {
+    font-size: 14px;
+    color: var(--muted);
+    text-align: center;
+    max-width: 200px;
+    line-height: 1.5;
+  }
+
+  .corner-tl, .corner-tr, .corner-bl, .corner-br {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-color: var(--accent);
+    border-style: solid;
+    z-index: 3;
+    opacity: 0.6;
+  }
+  .corner-tl { top: 16px; left: 16px; border-width: 2px 0 0 2px; border-radius: 4px 0 0 0; }
+  .corner-tr { top: 16px; right: 16px; border-width: 2px 2px 0 0; border-radius: 0 4px 0 0; }
+  .corner-bl { bottom: 16px; left: 16px; border-width: 0 0 2px 2px; border-radius: 0 0 0 4px; }
+  .corner-br { bottom: 16px; right: 16px; border-width: 0 2px 2px 0; border-radius: 0 0 4px 0; }
+
+  .detection-badge {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,0.7);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    color: var(--muted);
+    z-index: 3;
+    white-space: nowrap;
+  }
+
+  .right-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .detection-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 1.5rem;
+    flex: 0 0 auto;
+  }
+
+  .card-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--muted);
+    margin-bottom: 1rem;
+    font-family: 'Space Mono', monospace;
+  }
+
+  .big-letter {
+    font-family: 'Space Mono', monospace;
+    font-size: 5rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent);
+    margin-bottom: 0.5rem;
+    min-height: 80px;
+    display: flex;
+    align-items: center;
+  }
+
+  .confidence-bar-wrap {
+    margin-top: 12px;
+  }
+
+  .confidence-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  .confidence-bar {
+    height: 4px;
+    background: var(--surface2);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .confidence-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent2), var(--accent));
+    border-radius: 999px;
+    transition: width 0.3s ease;
+    width: 0%;
+  }
+
+  .word-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 1.5rem;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .word-display {
+    font-family: 'Space Mono', monospace;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--text);
+    min-height: 48px;
+    word-break: break-all;
+    flex: 1;
+    line-height: 1.3;
+    margin: 0.75rem 0;
+  }
+
+  .word-display .cursor {
+    display: inline-block;
+    width: 3px;
+    height: 1.4rem;
+    background: var(--accent);
+    margin-left: 2px;
+    vertical-align: middle;
+    animation: blink 1s infinite;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0; }
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 0.75rem;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.15); }
+  .btn:active { transform: scale(0.97); }
+
+  .btn.primary {
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    border: none;
+    color: #000;
+    font-weight: 600;
+  }
+
+  .btn.primary:hover { opacity: 0.9; }
+
+  .btn.danger { border-color: rgba(255,79,106,0.3); color: var(--danger); }
+  .btn.danger:hover { background: rgba(255,79,106,0.1); }
+
+  .sentence-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 1.5rem;
+  }
+
+  .sentence-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1rem;
+  }
+
+  .sentence-text {
+    font-size: 1rem;
+    line-height: 1.7;
+    color: var(--text);
+    min-height: 48px;
+    font-style: italic;
+    color: var(--muted);
+  }
+
+  .sentence-text.has-content { color: var(--text); font-style: normal; }
+
+  .speak-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 18px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .speak-btn:hover { background: rgba(0,229,176,0.1); }
+  .speak-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+
+  .start-btn {
+    padding: 14px 48px;
+    border-radius: 14px;
+    border: none;
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    color: #000;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 0.3px;
+  }
+
+  .start-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,229,176,0.25); }
+  .start-btn:active { transform: translateY(0); }
+  .start-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
+
+  .hold-hint {
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .hold-btn {
+    padding: 14px 32px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+    user-select: none;
+  }
+
+  .hold-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .hold-btn.holding { background: rgba(0,229,176,0.15); border-color: var(--accent); color: var(--accent); }
+
+  .space-btn {
+    padding: 14px 24px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--muted);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .space-btn:hover { border-color: rgba(255,255,255,0.2); color: var(--text); }
+
+  @media (max-width: 768px) {
+    .main-grid { grid-template-columns: 1fr; }
+    .right-panel { flex-direction: row; flex-wrap: wrap; }
+    .detection-card, .word-card { flex: 1 1 45%; }
+  }
+</style>
+</head>
+<body>
+<div class="grid-bg"></div>
+<div class="app">
+  <header>
+    <div class="logo">
+      <div class="logo-icon">🤟</div>
+      <div class="logo-text">Sign<span>Bridge</span></div>
+    </div>
+    <div class="status-pill">
+      <div class="dot" id="status-dot"></div>
+      <span id="status-text">Ready to start</span>
+    </div>
+  </header>
+
+  <div class="main-grid">
+    <div class="cam-panel">
+      <div id="webcam-container">
+        <div class="cam-overlay" id="cam-overlay">
+          <div class="cam-icon">📷</div>
+          <p>Click "Start Camera" to begin recognizing ASL signs</p>
+        </div>
+      </div>
+      <div class="corner-tl"></div>
+      <div class="corner-tr"></div>
+      <div class="corner-bl"></div>
+      <div class="corner-br"></div>
+      <div class="detection-badge" id="detection-badge">Waiting for input...</div>
+    </div>
+
+    <div class="right-panel">
+      <div class="detection-card">
+        <div class="card-label">Detected Letter</div>
+        <div class="big-letter" id="big-letter">–</div>
+        <div class="confidence-bar-wrap">
+          <div class="confidence-label">
+            <span>Confidence</span>
+            <span id="conf-pct">0%</span>
+          </div>
+          <div class="confidence-bar">
+            <div class="confidence-fill" id="conf-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="word-card">
+        <div class="card-label">Current Word</div>
+        <div class="word-display" id="word-display"><span class="cursor"></span></div>
+        <div class="btn-row">
+          <button class="btn danger" onclick="deleteChar()">⌫ Delete</button>
+          <button class="btn" onclick="addSpace()">Space</button>
+          <button class="btn primary" onclick="commitWord()">Add Word ↵</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sentence-panel">
+    <div class="sentence-header">
+      <div class="card-label" style="margin-bottom:0">Sentence Builder</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="speak-btn" id="speak-btn" onclick="speakSentence()" disabled>
+          🔊 Speak
+        </button>
+        <button class="btn danger" style="flex:0;padding:8px 14px;border-radius:8px;" onclick="clearSentence()">Clear</button>
+      </div>
+    </div>
+    <div class="sentence-text" id="sentence-display">Your sentence will appear here as you sign...</div>
+  </div>
+
+  <div class="bottom-bar">
+    <button class="start-btn" id="start-btn" onclick="init()">Start Camera</button>
+    <button class="hold-btn" id="hold-btn"
+      onmousedown="startHold()" onmouseup="stopHold()"
+      ontouchstart="startHold()" ontouchend="stopHold()" disabled>
+      Hold to Capture
+    </button>
+    <button class="space-btn" onclick="addSpace()">+ Space</button>
+  </div>
+  <div class="hold-hint" id="hold-hint">Hold the button while showing a sign to add that letter</div>
+</div>
+
+<script>
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/EbIxNwOGY/";
+let model, webcam, isRunning = false;
+let currentWord = "";
+let sentence = [];
+let holdInterval = null;
+let lastLetter = "";
+let holdActive = false;
+let confidenceThreshold = 0.75;
+
+async function init() {
+  const btn = document.getElementById('start-btn');
+  btn.disabled = true;
+  btn.textContent = "Loading model...";
+  setStatus("loading", "Loading AI model...");
+
+  try {
+    const modelURL = MODEL_URL + "model.json";
+    const metadataURL = MODEL_URL + "metadata.json";
+    model = await tmImage.load(modelURL, metadataURL);
+
+    webcam = new tmImage.Webcam(400, 400, true);
+    await webcam.setup();
+    await webcam.play();
+
+    const container = document.getElementById('webcam-container');
+    document.getElementById('cam-overlay').classList.add('hidden');
+    container.appendChild(webcam.canvas);
+
+    isRunning = true;
+    document.getElementById('hold-btn').disabled = false;
+    btn.textContent = "Camera Active";
+    setStatus("active", "Camera active");
+    window.requestAnimationFrame(loop);
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Start Camera";
+    setStatus("error", "Error: " + e.message);
+    console.error(e);
+  }
+}
+
+async function loop() {
+  if (!isRunning) return;
+  webcam.update();
+  await predict();
+  window.requestAnimationFrame(loop);
+}
+
+async function predict() {
+  if (!model || !webcam) return;
+  const prediction = await model.predict(webcam.canvas);
+  let best = prediction.reduce((a, b) => a.probability > b.probability ? a : b);
+
+  const letter = best.className.toUpperCase();
+  const conf = best.probability;
+  const confPct = Math.round(conf * 100);
+
+  document.getElementById('conf-fill').style.width = confPct + '%';
+  document.getElementById('conf-pct').textContent = confPct + '%';
+
+  if (conf >= confidenceThreshold) {
+    document.getElementById('big-letter').textContent = letter;
+    document.getElementById('detection-badge').textContent = letter + ' — ' + confPct + '%';
+    lastLetter = letter;
+  } else {
+    document.getElementById('detection-badge').textContent = 'Searching...';
+  }
+}
+
+function startHold() {
+  if (!isRunning) return;
+  holdActive = true;
+  document.getElementById('hold-btn').classList.add('holding');
+  holdInterval = setTimeout(() => {
+    if (holdActive && lastLetter) {
+      addLetter(lastLetter);
+    }
+  }, 600);
+}
+
+function stopHold() {
+  holdActive = false;
+  clearTimeout(holdInterval);
+  document.getElementById('hold-btn').classList.remove('holding');
+}
+
+function addLetter(letter) {
+  currentWord += letter;
+  updateWordDisplay();
+  speakLetter(letter);
+}
+
+function updateWordDisplay() {
+  const el = document.getElementById('word-display');
+  el.innerHTML = currentWord + '<span class="cursor"></span>';
+}
+
+function deleteChar() {
+  currentWord = currentWord.slice(0, -1);
+  updateWordDisplay();
+}
+
+function addSpace() {
+  if (currentWord.length > 0) {
+    commitWord();
+  }
+}
+
+function commitWord() {
+  if (currentWord.length === 0) return;
+  sentence.push(currentWord);
+  currentWord = "";
+  updateWordDisplay();
+  updateSentenceDisplay();
+}
+
+function updateSentenceDisplay() {
+  const el = document.getElementById('sentence-display');
+  const text = sentence.join(' ');
+  if (text.length > 0) {
+    el.textContent = text;
+    el.classList.add('has-content');
+    document.getElementById('speak-btn').disabled = false;
+  } else {
+    el.textContent = 'Your sentence will appear here as you sign...';
+    el.classList.remove('has-content');
+    document.getElementById('speak-btn').disabled = true;
+  }
+}
+
+function clearSentence() {
+  sentence = [];
+  currentWord = "";
+  updateWordDisplay();
+  updateSentenceDisplay();
+}
+
+function speakLetter(letter) {
+  const u = new SpeechSynthesisUtterance(letter);
+  u.rate = 1.2;
+  u.pitch = 1.1;
+  window.speechSynthesis.speak(u);
+}
+
+function speakSentence() {
+  const text = sentence.join(' ');
+  if (!text) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = 0.95;
+  u.pitch = 1.0;
+  window.speechSynthesis.speak(u);
+}
+
+function setStatus(state, text) {
+  const dot = document.getElementById('status-dot');
+  const label = document.getElementById('status-text');
+  dot.className = 'dot';
+  if (state === 'active') dot.classList.add('active');
+  if (state === 'error') dot.classList.add('error');
+  label.textContent = text;
+}
+</script>
+</body>
+</html>
